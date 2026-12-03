@@ -15,4 +15,9 @@ python -m pip install openpyxl
 python scripts/refresh_tracker.py NYC-New-Dev-Tracker.xlsx refresh
 python scripts/refresh_tracker.py NYC-New-Dev-Tracker.xlsx acris
 python scripts/refresh_tracker.py NYC-New-Dev-Tracker.xlsx zap
+python scripts/refresh_tracker.py NYC-New-Dev-Tracker.xlsx alerts
 ```
+
+## Alerts
+
+Filter the Alerts tab by Queue. Residential alerts use initial DOB NOW new-building filings already in Events with positive proposed dwelling units. Priority review uses the same BBL and a gap of at most 180 days between a deed and a full-demolition filing or a dated zoning action explicitly identifying the parcel. The priority queue shows the latest qualifying pair per lot. Other deeds stay on the watchlist, one row per document.

@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 import json
 
 import acris
+import alerts
 import zap
 
 from openpyxl import Workbook, load_workbook
@@ -98,7 +99,7 @@ def write_row(sheet, values, row_number=None):
         if label.endswith('Source Link') and cell.value:
             cell.hyperlink = cell.value
             cell.style = 'Hyperlink'
-        if label in ('Address(es)', 'Filing IDs', 'Zoning Action / Description'):
+        if label in ('Address(es)', 'Filing IDs', 'Zoning Action / Description', 'Trigger', 'Verify Next'):
             cell.alignment = Alignment(wrap_text=True, vertical='top')
 
 
@@ -175,6 +176,7 @@ def main():
     deeds = action.add_parser('acris', help='Replace the ACRIS tabs with the latest 90 recording days.')
     deeds.add_argument('--through', type=date.fromisoformat, default=nyc_today())
     action.add_parser('zap', help='Refresh zoning records for the three pilot tax lots.')
+    action.add_parser('alerts', help='Rebuild alerts from the loaded DOB, ACRIS and ZAP records.')
     approval = action.add_parser('approve', help='Verify a BBL in PLUTO and add the project and lot.')
     approval.add_argument('project_id')
     approval.add_argument('project_name')
@@ -219,14 +221,28 @@ def main():
                 parser.error(f'Unexpected columns on {name}. Use the original tracker headers.')
             replace_rows(workbook[name], rows)
         print(f'{len(datasets[0])} ZAP projects, {len(datasets[1])} parcel links, {len(datasets[2])} activity rows.')
+    elif args.action == 'alerts':
+        if not {'ACRIS Transactions', 'ACRIS Lots'} <= set(workbook.sheetnames):
+            parser.error('Import ACRIS before building alerts.')
+        rows = alerts.build(workbook, get, records, valid_bbl)
+        if 'Alerts' not in workbook:
+            workbook.create_sheet('Alerts', workbook.sheetnames.index('AI Review') + 1 if 'AI Review' in workbook else None).append(alerts.HEADERS)
+        elif tuple(cell.value for cell in workbook['Alerts'][1]) != alerts.HEADERS:
+            parser.error('Unexpected columns on Alerts.')
+        replace_rows(workbook['Alerts'], rows)
+        for row_number, row in enumerate(rows, start=2):
+            workbook['Alerts'].row_dimensions[row_number].height = 44 if row[1] != 'Deed watchlist' else 32
+        print(f'{len(rows)} unique queue entries.')
     else:
         approve(workbook, args.project_id, args.project_name, args.verified_bbl)
-    review(workbook)
-    if args.action != 'zap':
+    if args.action != 'alerts':
+        review(workbook)
+    if args.action not in ('zap', 'alerts'):
         acris.match(workbook, records, replace_rows)
     WIDTHS.update(acris.WIDTHS)
     WIDTHS.update(zap.WIDTHS)
-    for name in HEADERS | acris.HEADERS | zap.HEADERS:
+    WIDTHS['Alerts'] = alerts.WIDTHS
+    for name in HEADERS | acris.HEADERS | zap.HEADERS | {'Alerts': alerts.HEADERS}:
         if name in workbook:
             format_sheet(workbook[name])
     with NamedTemporaryFile(dir=args.workbook.parent, suffix='.xlsx', delete=False) as tmp:
