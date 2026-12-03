@@ -3,8 +3,11 @@ import argparse
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 import re
 from tempfile import NamedTemporaryFile
+from time import sleep
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import urlopen
 from zoneinfo import ZoneInfo
@@ -99,7 +102,7 @@ def write_row(sheet, values, row_number=None):
         if label.endswith('Source Link') and cell.value:
             cell.hyperlink = cell.value
             cell.style = 'Hyperlink'
-        if label in ('Address(es)', 'Filing IDs', 'Zoning Action / Description', 'Trigger', 'Verify Next'):
+        if label in ('Address(es)', 'Filing IDs', 'Zoning Action / Description', 'Trigger', 'Verify Next', 'Reason', 'Next Step'):
             cell.alignment = Alignment(wrap_text=True, vertical='top')
 
 
@@ -167,6 +170,104 @@ def approve(workbook, project_id, project_name, bbl):
         write_row(workbook['Project Lots'], (project_id, parcels[0]['address'], bbl))
 
 
+REVIEW_FIELDS = ('Decision', 'Reason', 'Date Reviewed', 'Next Step')
+ALERT_COLUMNS = alerts.HEADERS + ('Run Status',) + REVIEW_FIELDS
+REVIEW_ARCHIVE = '_Inactive Alert Reviews'
+FEED_COLUMNS = ('Feed', 'Newest Loaded Record', 'Newest Available Source Record',
+                'Date Basis / Scope', 'Last Checked (New York)', 'Source Link')
+
+
+def refresh_alerts(workbook):
+    if 'Alerts' in workbook:
+        sheet = workbook['Alerts']
+        columns = tuple(cell.value for cell in sheet[1])
+        if columns not in (alerts.HEADERS, ALERT_COLUMNS):
+            raise ValueError('Unexpected Alerts columns. Use the original tracker headers.')
+        previous = {row[0]: row for row in records(sheet)}
+    else:
+        insert_at = workbook.sheetnames.index('AI Review') + 1 if 'AI Review' in workbook else None
+        sheet = workbook.create_sheet('Alerts', insert_at)
+        previous = {}
+
+    archived = {}
+    if REVIEW_ARCHIVE in workbook:
+        archived = {row[0]: row[1:] for row in records(workbook[REVIEW_ARCHIVE])}
+    reviews = dict(archived)
+    if previous and columns == ALERT_COLUMNS:
+        # A cleared review cell is also an edit. Active rows take precedence over the archive.
+        review_start = len(alerts.HEADERS) + 1
+        reviews.update({key: row[review_start:] for key, row in previous.items()})
+
+    rows = []
+    for row in alerts.build(workbook, get, records, valid_bbl):
+        key = row[0]
+        if key not in previous:
+            status = 'New'
+        elif row != previous[key][:len(alerts.HEADERS)]:
+            status = 'Changed'
+        else:
+            status = 'Unchanged'
+        rows.append((*row, status, *reviews.pop(key, (None,) * len(REVIEW_FIELDS))))
+
+    for col, title in enumerate(ALERT_COLUMNS, start=1):
+        sheet.cell(1, col, title)
+    replace_rows(sheet, rows)
+    for row_number, row in enumerate(rows, start=2):
+        sheet.row_dimensions[row_number].height = 44 if row[1] != 'Deed watchlist' else 32
+        status_cell = sheet.cell(row_number, len(alerts.HEADERS) + 1)
+        fill = {'New': 'DDF3E4', 'Changed': 'FFF0C8'}.get(status_cell.value)
+        if fill:
+            status_cell.fill = PatternFill('solid', fgColor=fill)
+        sheet.cell(row_number, ALERT_COLUMNS.index('Date Reviewed') + 1).number_format = 'yyyy-mm-dd'
+
+    if REVIEW_ARCHIVE not in workbook:
+        workbook.create_sheet(REVIEW_ARCHIVE).append(('Alert ID', *REVIEW_FIELDS))
+    archive = workbook[REVIEW_ARCHIVE]
+    archive.sheet_state = 'hidden'
+    replace_rows(archive, [(key, *values) for key, values in sorted(reviews.items()) if any(v is not None for v in values)])
+    print(f'{len(rows)} unique queue entries.')
+
+
+def refresh_feed_status(workbook):
+    feeds = (
+        ('DOB NOW', 'Events', 3, DOB, 'filing_date',
+         "borough = 'Manhattan' AND job_type IN ('New Building', 'Full Demolition')",
+         'Filing date · Manhattan new-building and full-demolition filings'),
+        ('ACRIS', 'ACRIS Transactions', 1, acris.MASTER, 'recorded_datetime',
+         'doc_type IN (' + acris.quoted(acris.DEED_CODES) + ')',
+         'Recording date · Manhattan deeds loaded; latest source across ACRIS deed coverage'),
+        ('ZAP', 'ZAP Projects', 6, zap.PROJECTS, 'current_milestone_date',
+         None, 'Milestone date · three pilot lots loaded; latest source citywide'),
+    )
+    checked = datetime.now(ZoneInfo('America/New_York')).replace(tzinfo=None, microsecond=0)
+
+    def freshness(feed):
+        name, sheet_name, date_col, dataset, field, predicate, scope = feed
+        loaded = records(workbook[sheet_name]) if sheet_name in workbook else []
+        newest_loaded = max((row[date_col] for row in loaded if row[date_col]), default=None)
+        query = {'$select': f'{field} AS latest', '$order': f'{field} DESC', '$limit': 1}
+        query['$where'] = f'{field} IS NOT NULL' + (f' AND ({predicate})' if predicate else '')
+        for attempt in range(3):
+            try:
+                latest = get(dataset, **query)
+                break
+            except (URLError, TimeoutError) as error:
+                if attempt == 2 or (isinstance(error, HTTPError) and error.code not in (429, 500, 502, 503, 504)):
+                    raise
+                sleep(2 ** attempt)
+        newest_source = acris.parse_date(latest[0].get('latest')) if latest else None
+        return name, newest_loaded, newest_source, scope, checked, source_url(dataset, **query)
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        rows = list(pool.map(freshness, feeds))
+    if 'Feed Status' not in workbook:
+        workbook.create_sheet('Feed Status', workbook.sheetnames.index('Alerts') + 1).append(FEED_COLUMNS)
+    sheet = workbook['Feed Status']
+    replace_rows(sheet, rows)
+    for i in range(2, len(rows) + 2):
+        sheet.cell(i, 5).number_format = 'yyyy-mm-dd hh:mm'
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('workbook', type=Path)
@@ -221,28 +322,22 @@ def main():
                 parser.error(f'Unexpected columns on {name}. Use the original tracker headers.')
             replace_rows(workbook[name], rows)
         print(f'{len(datasets[0])} ZAP projects, {len(datasets[1])} parcel links, {len(datasets[2])} activity rows.')
-    elif args.action == 'alerts':
+    elif args.action == 'approve':
+        approve(workbook, args.project_id, args.project_name, args.verified_bbl)
+    if args.action != 'approve' and (args.action == 'alerts' or 'Alerts' in workbook):
         if not {'ACRIS Transactions', 'ACRIS Lots'} <= set(workbook.sheetnames):
             parser.error('Import ACRIS before building alerts.')
-        rows = alerts.build(workbook, get, records, valid_bbl)
-        if 'Alerts' not in workbook:
-            workbook.create_sheet('Alerts', workbook.sheetnames.index('AI Review') + 1 if 'AI Review' in workbook else None).append(alerts.HEADERS)
-        elif tuple(cell.value for cell in workbook['Alerts'][1]) != alerts.HEADERS:
-            parser.error('Unexpected columns on Alerts.')
-        replace_rows(workbook['Alerts'], rows)
-        for row_number, row in enumerate(rows, start=2):
-            workbook['Alerts'].row_dimensions[row_number].height = 44 if row[1] != 'Deed watchlist' else 32
-        print(f'{len(rows)} unique queue entries.')
-    else:
-        approve(workbook, args.project_id, args.project_name, args.verified_bbl)
+        refresh_alerts(workbook)
+        refresh_feed_status(workbook)
     if args.action != 'alerts':
         review(workbook)
     if args.action not in ('zap', 'alerts'):
         acris.match(workbook, records, replace_rows)
     WIDTHS.update(acris.WIDTHS)
     WIDTHS.update(zap.WIDTHS)
-    WIDTHS['Alerts'] = alerts.WIDTHS
-    for name in HEADERS | acris.HEADERS | zap.HEADERS | {'Alerts': alerts.HEADERS}:
+    WIDTHS['Alerts'] = alerts.WIDTHS + (16, 18, 39, 17, 39)
+    WIDTHS['Feed Status'] = (17, 24, 32, 83, 27, 26)
+    for name in HEADERS | acris.HEADERS | zap.HEADERS | {'Alerts': ALERT_COLUMNS, 'Feed Status': FEED_COLUMNS}:
         if name in workbook:
             format_sheet(workbook[name])
     with NamedTemporaryFile(dir=args.workbook.parent, suffix='.xlsx', delete=False) as tmp:

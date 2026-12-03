@@ -21,3 +21,9 @@ python scripts/refresh_tracker.py NYC-New-Dev-Tracker.xlsx alerts
 ## Alerts
 
 Filter the Alerts tab by Queue. Residential alerts use initial DOB NOW new-building filings already in Events with positive proposed dwelling units. Priority review uses the same BBL and a gap of at most 180 days between a deed and a full-demolition filing or a dated zoning action explicitly identifying the parcel. The priority queue shows the latest qualifying pair per lot. Other deeds stay on the watchlist, one row per document.
+
+### Review and freshness
+
+Enter Decision, Reason, Date Reviewed, and Next Step in your working copy of the Alerts tab. Refresh that same workbook to keep the entries by alert ID, including alerts that drop out of the queue and later return. Run Status compares generated alert fields against the last successful refresh. Review edits alone do not flag an alert as changed.
+
+Feed Status shows the newest record loaded in the workbook and the latest date reported by each source, with the date basis and scope. To add a lead to Projects, use the explicit `approve` command with a verified BBL or enter the approved lead directly.

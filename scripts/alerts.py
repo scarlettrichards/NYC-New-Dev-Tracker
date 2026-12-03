@@ -61,7 +61,8 @@ def build(workbook, get, records, valid_bbl, details=None):
             job = filing.split('-', 1)[0]
             key = f'NB:{job}:{bbl}'
             alerts[key] = (key, 'Residential application', address, bbl,
-                           f'Initial new-building application · {count} proposed dwelling units',
+                           f'Initial new-building application · {count} proposed dwelling units'
+                           + (f' · {status}' if status else ''),
                            when, None, None, source, None,
                            'Confirm residential scope, parent filing status, and first issued permit.')
     if 'ZAP Lots' in workbook and 'ZAP Projects' in workbook:
