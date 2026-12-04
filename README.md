@@ -39,3 +39,18 @@ python scripts/condo_tracker.py "Condo Filing Tracker.xlsx" path/to/checked-obse
 ```
 
 This Week compares each observation against the prior saved check. Filing History retains the observations, with one row per date, address, and track. Public sales are checked separately from AG status.
+
+## Manhattan condo updates
+
+Download [NYC Condo Filing Tracker.xlsx](NYC%20Condo%20Filing%20Tracker.xlsx). **This Week** opens to the newest changes. **Projects** keeps public contact details and the future watchlist. **Filing History** has dated checks and original file IDs.
+
+1. In the [NY Attorney General’s Offering Plan Database](https://offeringplandatasearch.ag.ny.gov/REF/welcome.jsp), search the saved file ID and confirm the address. Also search each address and its aliases for new CPS-1 or offering-plan IDs. Open the official card and record Submitted Date and Accepted Date separately. Record a blank acceptance field as `Unverified`.
+2. Check the official project or sales-team page for public sales and contact information separately. For discovery, search a year-and-series wildcard such as `CD2604%`. Screen results for a Manhattan address, open each candidate’s card to verify its date, and check it against the Projects address and alias columns. This test found CD260410 at 327 Broome Street, submitted November 30, 2026. The public search has no Manhattan date-range export for submissions or acceptances. An automated source would need a complete date-filtered feed with original IDs, both event dates, and corrections.
+3. Copy the headers from [the baseline checks](manhattan-condo/baseline.csv) into a new CSV. Enter the New York check date on each observation. If a lookup fails, use `Failed` under Lookup Result and describe it in Notes. To add a newly discovered address, include it in a [profiles CSV](manhattan-condo/projects.csv) and pass `--profiles path/to/profiles.csv`. Close Excel and apply the check to your existing workbook.
+
+```sh
+python -m pip install openpyxl
+python scripts/manhattan_condo_tracker.py "NYC Condo Filing Tracker.xlsx" path/to/checks.csv
+```
+
+The public lookup is manual. The script compares saved observations, preserves the last successful record after a failed lookup, and deduplicates reruns for the same date, development, track, and file ID.
