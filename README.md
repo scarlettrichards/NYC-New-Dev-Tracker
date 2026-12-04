@@ -27,3 +27,15 @@ Filter the Alerts tab by Queue. Residential alerts use initial DOB NOW new-build
 Enter Decision, Reason, Date Reviewed, and Next Step in your working copy of the Alerts tab. Refresh that same workbook to keep the entries by alert ID, including alerts that drop out of the queue and later return. Run Status compares generated alert fields against the last successful refresh. Review edits alone do not flag an alert as changed.
 
 Feed Status shows the newest record loaded in the workbook and the latest date reported by each source, with the date basis and scope. To add a lead to Projects, use the explicit `approve` command with a verified BBL or enter the approved lead directly.
+
+## Condo filing tracker
+
+[Download the separate Condo Filing Tracker](Condo%20Filing%20Tracker.xlsx). Check filings in the [NY Attorney General's database](https://offeringplandatasearch.ag.ny.gov/REF/welcome.jsp) by file number. The official cards open through the search form, so workbook links lead to that form and the adjacent file number identifies the record.
+
+Record checked observations using the headers in [the baseline CSV](condo/baseline.csv). Use the same address and track as the prior check, a fresh check date, and the source link. Leave non-applicable dates blank and use `Unverified` when an applicable date is unknown. Close Excel and apply the check to the same workbook.
+
+```sh
+python scripts/condo_tracker.py "Condo Filing Tracker.xlsx" path/to/checked-observations.csv
+```
+
+This Week compares each observation against the prior saved check. Filing History retains the observations, with one row per date, address, and track. Public sales are checked separately from AG status.
